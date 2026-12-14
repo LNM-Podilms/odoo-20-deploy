@@ -141,7 +141,42 @@ Limitaciones conocidas:
 
 - Las contraseñas de PostgreSQL y del admin están en texto plano dentro de `secrets/`. En una sola máquina con Docker Compose no hay alternativa sin un gestor de secretos externo (Docker Swarm, Vault, etc.).
 - Durante la creación de la base (una sola vez), la contraseña del admin se pasa como argumento a `odoo db init` dentro del contenedor `init`.
-- Este entorno está pensado para desarrollo y pruebas. Para exponerlo a Internet hacen falta además un proxy inverso con HTTPS, `proxy_mode = True` y `list_db = False` en `odoo.conf`, y copias de seguridad.
+- Si `./secrets.sh` se ejecuta sin terminal (por ejemplo, en un pipeline de CI) y genera la contraseña maestra, la imprime en la salida estándar, que puede quedar guardada en los logs.
+- Este entorno está pensado para desarrollo y pruebas. Para usarlo en producción, ver [Antes de usarlo en producción](#antes-de-usarlo-en-producción).
+
+### Antes de usarlo en producción
+
+La configuración actual no está preparada para exponerse a Internet ni para uso real. Falta lo siguiente:
+
+**Red y acceso**
+
+- **Puerto publicado en todas las interfaces.** `ports: "8020:8069"` acepta conexiones desde cualquier red y por HTTP sin cifrar. Hay que publicarlo solo en `127.0.0.1:${ODOO_PORT}:8069` y ponerle adelante un proxy inverso con HTTPS (nginx, Caddy, Traefik).
+- **Proxy.** Con el proxy hay que agregar `proxy_mode = True` en `odoo.conf` y enrutar `/websocket` al puerto 8072 (*gevent*) cuando se usan workers.
+- **Gestor de bases expuesto.** Sin `list_db = False` ni `dbfilter`, `/web/database/manager` es accesible desde afuera. Lo protege la contraseña maestra, pero desde ahí se pueden descargar o borrar bases, y la contraseña puede atacarse por fuerza bruta.
+
+**Usuarios y contraseñas**
+
+- **Nombres predecibles.** El usuario `admin` y la base `odoo` son los valores por defecto. Conviene cambiar `ADMIN_LOGIN` (y, opcionalmente, `ODOO_DB`) en `.env` antes de crear la base.
+- **Contraseña del admin en texto plano.** Después del primer ingreso, cambiarla desde Odoo, activar la verificación en dos pasos (`auth_totp`) y borrar `secrets/admin_password` o moverlo a un gestor de contraseñas.
+
+**Rendimiento y disponibilidad**
+
+- **Sin workers.** Odoo corre en modo multihilo (`workers = 0`), que no sirve para varios usuarios simultáneos. Hay que configurar `workers`, `max_cron_threads`, `limit_memory_soft`, `limit_memory_hard`, `limit_time_cpu` y `limit_time_real` en `odoo.conf`.
+- **`init` en cada arranque.** Si un módulo falla al instalarse, `web` no arranca, y un reinicio del servidor deja el servicio caído. En producción conviene ejecutar `init` solo al desplegar cambios.
+- **Imagen sin versión fija.** `ODOO_TAG=20.0` es un tag móvil: un `--build` puede traer otra versión de Odoo sin aviso. Conviene fijarlo a un tag con fecha (por ejemplo `20.0-20261203`).
+
+**Datos**
+
+- **Sin copias de seguridad.** Hay que respaldar la base (`pg_dump`) y el filestore (volumen `odoo-web-data`) con regularidad, y verificar que las copias se puedan restaurar.
+
+**Módulos con acceso público**
+
+- `website`, `website_sale`, `im_livechat` y `auth_signup` publican páginas y formularios. Hay que revisar que el registro de usuarios esté en *Solo por invitación* (*Ajustes > Permisos*) y configurar reCAPTCHA (`google_recaptcha`).
+- `mcp_server` expone `/mcp`. Hay que habilitar solo los modelos necesarios y asignar el grupo *MCP User* solo a quien lo necesite.
+
+**Configuración funcional (no es de seguridad)**
+
+- La base se crea con `odoo db init`, que no pasa por el asistente de configuración inicial: solo define el país y el idioma. La compañía queda como *My Company*, sin CUIT, dirección, condición frente al IVA ni puntos de venta. Hay que completar esos datos (*Ajustes > Compañías* y *Contabilidad > Configuración*) antes de facturar.
 
 ### Cambiar contraseñas
 
