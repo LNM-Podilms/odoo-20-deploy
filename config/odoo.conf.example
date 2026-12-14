@@ -1,0 +1,11 @@
+[options]
+addons_path = /mnt/extra-addons
+data_dir = /var/lib/odoo
+; Contraseña maestra del gestor de bases (/web/database/manager): solo el hash
+; pbkdf2-sha512, nunca la contraseña. La genera/cambia ./secrets.sh.
+; Vacío = gestor de bases bloqueado hasta correr ./secrets.sh.
+admin_passwd =
+; Odoo 20 escucha por defecto solo en 127.0.0.1 dentro del contenedor.
+http_interface = 0.0.0.0
+; La conexión a PostgreSQL sale de las variables PG* de compose.yaml y del
+; secret secrets/db_password.

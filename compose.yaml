@@ -1,0 +1,111 @@
+# Odoo 20 Community autónomo: no depende del Makefile ni de otros compose.
+#
+#   ./secrets.sh                     (una sola vez: genera contraseñas y hash)
+#   docker compose up -d --build     (desde este directorio)
+#
+# Al levantar, el servicio `init` crea la base (si no existe) e instala los
+# módulos de init/modules.txt; recién cuando termina bien arranca `web`.
+# En cada arranque vuelve a correr: los módulos ya instalados se saltean y los
+# que se agreguen a modules.txt se instalan.
+#
+# Contraseñas: ninguna va en este archivo, en .env ni en variables de entorno
+# del contenedor (no aparecen en `docker inspect`).
+#   - PostgreSQL y admin de Odoo: archivos en secrets/ (fuera del control de
+#     versiones), montados como secrets en /run/secrets/.
+#   - Contraseña maestra: solo su hash pbkdf2-sha512 en config/odoo.conf.
+#
+# Variables (puerto, base, usuario admin, idioma, país, demo): ver .env.example.
+# Proyecto propio (`name`): contenedores y volúmenes no se cruzan con los del
+# Makefile (odoo-18/19/20). Si los dos usan 8020, cambiar ODOO_PORT.
+name: odoo_20
+
+x-odoo: &odoo
+    image: odoo-mcp-standalone:${ODOO_TAG:-20.0}
+    build:
+        context: .
+        dockerfile: Dockerfile
+        args:
+            ODOO_TAG: ${ODOO_TAG:-20.0}
+    environment:
+        # Conexión a PostgreSQL por variables de libpq: las usan Odoo, psql y el
+        # entrypoint de la imagen (que así no agrega --db_host/--db_user/...).
+        # PGPASSWORD no va acá: se carga desde el secret al arrancar el proceso.
+        PGHOST: db
+        PGPORT: "5432"
+        PGUSER: ${POSTGRES_USER:-odoo}
+    secrets:
+        - db_password
+    volumes:
+        - odoo-web-data:/var/lib/odoo
+        - ./addons:/mnt/extra-addons
+        - ./config:/etc/odoo
+
+services:
+    db:
+        image: postgres:16
+        environment:
+            POSTGRES_DB: postgres
+            POSTGRES_USER: ${POSTGRES_USER:-odoo}
+            # Solo se usa al crear el volumen de datos por primera vez.
+            POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+        secrets:
+            - db_password
+        volumes:
+            - odoo-db-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d postgres"]
+            interval: 2s
+            timeout: 5s
+            retries: 30
+
+    # Crea la base e instala los módulos; termina y queda detenido.
+    init:
+        <<: *odoo
+        command: ["bash", "/opt/init/init.sh"]
+        environment:
+            PGHOST: db
+            PGPORT: "5432"
+            PGUSER: ${POSTGRES_USER:-odoo}
+            ODOO_DB: ${ODOO_DB:-odoo}
+            ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+            ODOO_LANG: ${ODOO_LANG:-es_AR}
+            COUNTRY_CODE: ${COUNTRY_CODE:-ar}
+            DEMO: ${DEMO:-false}
+        secrets:
+            - db_password
+            - admin_password
+        volumes:
+            - odoo-web-data:/var/lib/odoo
+            - ./addons:/mnt/extra-addons
+            - ./config:/etc/odoo
+            - ./init:/opt/init:ro
+        depends_on:
+            db:
+                condition: service_healthy
+
+    web:
+        <<: *odoo
+        # Carga la contraseña de PostgreSQL del secret y sigue con el arranque
+        # normal de la imagen (/entrypoint.sh odoo).
+        command:
+            - bash
+            - -c
+            - export PGPASSWORD="$$(< /run/secrets/db_password)"; exec /entrypoint.sh odoo
+        depends_on:
+            db:
+                condition: service_healthy
+            init:
+                condition: service_completed_successfully
+        ports:
+            - "${ODOO_PORT:-8020}:8069"
+        restart: unless-stopped
+
+secrets:
+    db_password:
+        file: ./secrets/db_password
+    admin_password:
+        file: ./secrets/admin_password
+
+volumes:
+    odoo-web-data:
+    odoo-db-data:

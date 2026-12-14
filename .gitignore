@@ -1,0 +1,13 @@
+.env
+# Contraseñas generadas por secrets.sh
+secrets/
+# Configuración real: lleva el hash de la contraseña maestra. Se genera desde
+# config/odoo.conf.example con ./secrets.sh.
+config/odoo.conf
+
+# addons/: solo se versiona la carpeta (.gitkeep) y los módulos propios.
+# mcp_server (much. Consulting) tiene licencia OPL-1: no se puede redistribuir.
+addons/mcp_server/
+addons/*.zip
+__pycache__/
+*.pyc
